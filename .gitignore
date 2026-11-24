@@ -1,0 +1,7 @@
+__pycache__/
+*.pyc
+.pytest_cache/
+probe/jb-probe
+probe/jb-probe-x86_64
+probe/jb-probe-aarch64
+*.kev
