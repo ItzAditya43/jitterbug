@@ -21,7 +21,7 @@ BLOCK_LABEL = {MUTEX: "MUTEX", SEM: "SEM", SEND: "SEND", REPLY: "REPLY", RECEIVE
                READY: "READY"}
 KIND_TITLE = {"inversion": "Priority inversion", "semaphore-inversion": "Priority inversion through a semaphore",
               "ipc-stall": "Message-passing stall", "preemption": "Preemption", "late-wakeup": "Late wake-up",
-              "overrun": "Overrun", "long-critical-section": "Long critical section", "slow-server": "Slow server",
+              "overrun": "Overrun", "cpu-stall": "CPU stall", "long-critical-section": "Long critical section", "slow-server": "Slow server",
               "semaphore-wait": "Semaphore wait", "unknown": "No single cause"}
 MECHANISM = {"inversion": ("waits on a mutex held by", "kept off the CPU by"),
              "semaphore-inversion": ("waits for a semaphore post from", "kept off the CPU by"),
@@ -29,7 +29,8 @@ MECHANISM = {"inversion": ("waits on a mutex held by", "kept off the CPU by"),
              "preemption": ("is ready, but the CPU is taken by",),
              "long-critical-section": ("waits on a mutex held by",),
              "slow-server": ("is reply-blocked on",),
-             "semaphore-wait": ("waits for a semaphore post from",)}
+             "semaphore-wait": ("waits for a semaphore post from",),
+             "cpu-stall": ("waited for",)}
 
 
 def _e(s) -> str:
@@ -61,6 +62,8 @@ def _verdict(tl: Timeline, d: Diagnosis, n: int, worst: Miss) -> str:
         return head + f"because {c[1]} took the CPU."
     if k == "late-wakeup":
         return head + "because its timer fired late. Nothing in the program held it up."
+    if k == "cpu-stall":
+        return head + "because the CPU itself stalled. Nothing in the program held it up."
     if k == "overrun":
         return head + "because its own work took too long."
     if k in ("long-critical-section", "semaphore-wait") and len(c) == 2:

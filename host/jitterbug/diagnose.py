@@ -29,6 +29,19 @@ def _others_running(tl: Timeline, a: int, b: int, exclude: set[int], cpu: int | 
     return {t: ns for t, ns in tl.runners(a, b, cpu).items() if t not in exclude and tl.base_prio.get(t) != 0}
 
 
+def _stalled(tl: Timeline, tid: int, a: int, b: int, late: str, waiting_on: str) -> Diagnosis | None:
+    """The thread we waited for was 'running' far longer than its usual work: its CPU stalled, not the program."""
+    run, usual = tl.time_in(tid, a, b).get(RUNNING, 0), tl.typical_run(tid)
+    if usual and run > 10 * usual:
+        return Diagnosis("cpu-stall", f"{late}: it waited for {tl.label(tid)}, which was on the CPU for {_ms(run)}, "
+                         f"about {run // usual}x its usual {_ms(usual)}. The CPU itself stalled.",
+                         [f"{waiting_on} for {_ms(b - a)}",
+                          f"{tl.label(tid)} ran {_ms(run)} of that; its median run is {_ms(usual)}"],
+                         "Not a scheduling bug in the program. In a VM, the host paused the guest's CPU; on hardware, "
+                         "look at interrupt handlers, SMIs or power-management latency.", [tid])
+    return None
+
+
 def _unblocker(tl: Timeline, v: int, blk) -> int | None:
     """Who released the victim at blk.end: the thread running on the CPU that logged the victim's wake-up
     (the kernel logs it on the CPU where the unlock / reply / post happened)."""
@@ -58,7 +71,17 @@ def diagnose(tl: Timeline, miss: Miss) -> Diagnosis:
                          "load or higher-priority threads in other processes; in a VM, the host can delay the guest.",
                          [v])
 
-    if not waits or spent.get(RUNNING, 0) >= sum(waits.values()):
+    run = spent.get(RUNNING, 0)
+    usual = tl.typical_run(v)
+    if usual and run > 10 * usual and run >= sum(waits.values()):
+        return Diagnosis("cpu-stall", f"{late}: it was on the CPU for {_ms(run)}, about {run // usual}x its usual "
+                         f"{_ms(usual)} of work, and no other thread ran. The CPU itself stalled.",
+                         [f"running for {_ms(run)} of the cycle; its median run is {_ms(usual)}",
+                          "no thread was waiting on it or preempting it"],
+                         "Not a scheduling bug in the program. In a VM, the host paused the guest's CPU; on hardware, "
+                         "look at interrupt handlers, SMIs or power-management latency.", [v])
+
+    if not waits or run >= sum(waits.values()):
         return Diagnosis("overrun", f"{late}: its own work took too long.",
                          [f"it was running for {_ms(spent.get(RUNNING, 0))} of the cycle"],
                          "Shorten the work done each cycle or lengthen the period.", [v])
@@ -135,6 +158,10 @@ def diagnose(tl: Timeline, miss: Miss) -> Diagnosis:
                     "pthread_mutexattr_setprotocol(..., PTHREAD_PRIO_NONE)) or a priority ceiling "
                     "(PTHREAD_PRIO_PROTECT), and keep the critical section short.",
                     [v, owner, mid])
+            st = _stalled(tl, owner, wa, wb, late, f"{V} was blocked on the mutex")
+            if st:
+                st.culprits = [v, owner]
+                return st
             return Diagnosis(
                 "long-critical-section",
                 f"{late}: it waited on a mutex that {tl.label(owner)} held for a long time.",
@@ -168,6 +195,10 @@ def diagnose(tl: Timeline, miss: Miss) -> Diagnosis:
                     "_NTO_CHF_FIXED_PRIORITY (QNX message passing then lends the client's priority), "
                     "or raise the server's priority.",
                     [v, server, mid])
+            st = _stalled(tl, server, wa, wb, late, f"{V} was blocked in {dom}")
+            if st:
+                st.culprits = [v, server]
+                return st
             return Diagnosis(
                 "slow-server",
                 f"{late}: {tl.label(server)} took a long time to reply.",

@@ -57,12 +57,19 @@ class Timeline:
                 if e.t_ns > p.t_ns:
                     self.spans[e.tid].append(Span(p.t_ns, e.t_ns, p.state, p.prio, p.cpu))
             last[e.tid] = e
-            # base priority = the lowest it ran or waited at: servers and mutex owners are often seen boosted first
-            if e.prio is not None and e.state != OFFCPU:
-                self.base_prio[e.tid] = min(self.base_prio.get(e.tid, e.prio), e.prio)
+
         for tid, p in last.items():
             if self.end_ns > p.t_ns:
                 self.spans[tid].append(Span(p.t_ns, self.end_ns, p.state, p.prio, p.cpu))
+        # base priority = the priority the thread spent most of its time at. (The first one seen can be a boost from
+        # inheritance, or the default before the program set its own.)
+        for tid, spans in self.spans.items():
+            at: dict[int, int] = defaultdict(int)
+            for sp in spans:
+                if sp.prio is not None and sp.state != OFFCPU:
+                    at[sp.prio] += sp.end - sp.start
+            if at:
+                self.base_prio[tid] = max(at, key=at.get)
         self.names: dict[int, str] = {}
         self.real_tid: dict[int, int] = {}  # key -> QNX tid, when keys aren't tids (real traces)
 
@@ -110,6 +117,11 @@ class Timeline:
 
     def blocked_intervals(self, tid: int, state: str, a: int, b: int) -> list[Span]:
         return [s for s in self.spans.get(tid, ()) if s.state == state and s.overlap(a, b)]
+
+    def typical_run(self, tid: int) -> int:
+        """Median length of the thread's RUNNING spans (its usual slice of work), 0 if unknown."""
+        runs = sorted(s.end - s.start for s in self.spans.get(tid, ()) if s.state == RUNNING)
+        return runs[len(runs) // 2] if runs else 0
 
     def cpu_of(self, tid: int, t: int) -> int | None:
         """The CPU the thread last ran on at or before t (or its first run after t)."""
