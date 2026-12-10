@@ -1,6 +1,7 @@
 """jitterbug: explain real-time deadline misses.
 
-    python -m jitterbug sim <scenario>     run the built-in scheduler simulation and diagnose its misses
+    python -m jitterbug sim <scenario>                  run the built-in scheduler simulation and diagnose its misses
+    python -m jitterbug sim <scenario> --html out.html  same, as a self-contained HTML report with a timeline
 """
 from __future__ import annotations
 
@@ -27,7 +28,13 @@ def main(argv: list[str]) -> int:
         sim = scenario(argv[1])
         tl = Timeline(sim.events, sim.now)
         tl.names = sim.names
-        print(report(tl, sim.misses))
+        if len(argv) >= 4 and argv[2] == "--html":
+            from .report import render
+            with open(argv[3], "w") as f:
+                f.write(render(tl, sim.misses, f"Jitterbug: simulated '{argv[1]}' scenario"))
+            print(f"wrote {argv[3]}")
+        else:
+            print(report(tl, sim.misses))
         return 0
     print(__doc__)
     print("scenarios:", ", ".join(SCENARIOS))
