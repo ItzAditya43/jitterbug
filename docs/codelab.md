@@ -88,6 +88,7 @@ classes (`-F1 -F2`):
 ssh -i ~/.ssh/qnx_vm -p 2222 root@127.0.0.1 'cd /tmp; ./actuatord & sleep .3; ./mapd 5 &
   ./motorctl --lock sem --seconds 4 & sleep .7
   tracelogger -w -n 0 -s 2.5 -F1 -F2 -f /tmp/motor.kev; wait $!; slay actuatord mapd'
+# (scripts/demo.sh does the same but traces the whole run, so every late cycle is covered)
 scp -O -i ~/.ssh/qnx_vm -P 2222 root@127.0.0.1:/tmp/motor.kev .
 traceprinter -f motor.kev > motor.txt       # traceprinter ships with SDP and runs on Linux
 ```
@@ -114,10 +115,10 @@ python -m jitterbug trace ../motor.txt --thread ctl-loop --deadline-us 2000 --ht
 ```
 
 ```
-ctl-loop (tid 1, prio 40): 2441 cycles, period 999 us, deadline 2000 us
-9 deadline misses.
+ctl-loop (tid 1, prio 40): 3338 cycles, period 999 us, deadline 2000 us
+28 deadline misses.
 
-[semaphore-inversion] x9: ctl-loop (tid 1, prio 40) finished 6.08 ms after its planned start: priority inversion
+[semaphore-inversion] x23: ctl-loop (tid 1, prio 40) finished 6.08 ms after its planned start: priority inversion
 through a semaphore. telemetry (tid 3, prio 12) had to post it, and map-update (tid 1, prio 25) kept it off the CPU.
     - ctl-loop (tid 1, prio 40) was blocked on a semaphore for 6.01 ms
     - telemetry (tid 3, prio 12) posted it; it ran only 0.00 ms of that and sat READY for 6.01 ms
@@ -151,13 +152,15 @@ The fix is one line: use the mutex (`--lock mutex` switches `lock()`/`unlock()` 
 
 ```sh
 scripts/demo.sh mutex root@127.0.0.1 2222 ~/.ssh/qnx_vm     # runs, traces, decodes and diagnoses in one go
-# motorctl (--lock mutex): 3993 cycles, 2 late (> 2 ms), worst 4.23 ms
-# ctl-loop (tid 1, prio 40): 2500 cycles, period 999 us, deadline 2000 us
-# No deadline misses.
+# motorctl (--lock mutex): 3487 cycles, 3 late (> 2 ms), worst 4.84 ms
+# ctl-loop (tid 1, prio 40): 3487 cycles, period 999 us, deadline 2000 us
+# 3 deadline misses.
+# [late-wakeup] x3: ctl-loop ... it was still asleep. Its timer fired 4.86 ms after the planned start ...
 ```
 
-(`scripts/demo.sh sem ...` does the same for the bug.) The two late cycles that `motorctl` itself counted happened
-outside the traced 2.5 s; on a VM they are the host briefly pausing the guest.
+(`scripts/demo.sh sem ...` does the same for the bug.) The inversion is gone. The three cycles that are still late
+were asleep when they should have been running: their timer fired late. Nothing in the program caused that; on a VM
+it's the host briefly pausing the guest, and Jitterbug says so rather than blaming a thread.
 
 ## 7. Two more ways to miss a deadline
 

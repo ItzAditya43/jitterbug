@@ -35,8 +35,8 @@ That's real output from QNX 8.0: `map-update` is in a different process from the
    semaphore, send/reply-blocked, asleep. Threads that QNX doesn't log (such as tracelogger's own) are closed off
    when another thread takes their CPU.
 3. **Find the cycles.** For the thread you name, each cycle starts when its sleep ends and finishes when it sleeps
-   again. The period is measured from the trace and the planned starts are put on that grid, so a late release
-   counts too.
+   again. The period is measured from the trace; each cycle is due one period after the previous one, so a timer
+   that fires late counts against the deadline too.
 4. **Explain each late cycle.** Split the late time by state; the biggest share names the cause, and the rules check
    it against the other threads on the same CPU:
 
@@ -47,6 +47,7 @@ That's real output from QNX 8.0: `map-update` is in a different process from the
 | blocked on a SEMAPHORE | semaphore inversion | the same, through a lock the kernel can't boost (no owner) |
 | SEND/REPLY blocked | IPC stall | the server ran below the client's priority (`_NTO_CHF_FIXED_PRIORITY`) while a middle thread ran |
 | still asleep | late wake-up | nothing in the system held it up: the timer fired late |
+| "running" 10x+ its usual work | CPU stall | the CPU itself paused (VM host, SMI, interrupt storm) |
 | RUNNING | overrun | its own work took too long |
 
 The thread that unblocked the victim (lock owner, poster, server) is the one running on the CPU that logged the
@@ -60,21 +61,28 @@ victim's wake-up. Every sentence comes with the numbers behind it; nothing is gu
 **The motor-control demo** ([`demo/`](demo/)): three processes, a 1 kHz control loop, a sensor thread, a telemetry
 logger sharing a lock with them, an actuator server over QNX message passing, and a path-planning process.
 
-| Lock | `motorctl`'s own count (5 s) | Jitterbug on a 2.5 s trace |
+| Lock | `motorctl`'s own count | Jitterbug, from a trace of the whole run |
 |---|---|---|
-| POSIX semaphore (the bug) | 24-27 late, worst 10-11 ms | 9 of 9 misses: semaphore inversion (ctl-loop ← telemetry ← map-update) |
-| pthread mutex (the fix) | 2 late (VM host noise), worst 5 ms | no misses |
+| POSIX semaphore (the bug) | 28 late, worst 7.1 ms | 28 misses: 23 semaphore inversion (ctl-loop ← telemetry ← map-update), 5 late wake-up |
+| pthread mutex (the fix) | 3 late, worst 4.8 ms | 3 misses: 3 late wake-up (the VM host delaying the guest, not the program) |
 
-**Fault injection** ([`probe/`](probe/)), 1.5 s traces, diagnosed from the thread's own events (all processes):
+Jitterbug's miss count matches the program's own count, and every miss gets a cause.
+
+**Fault injection** ([`probe/`](probe/)), 1.5 s traces, diagnosed from the thread's own events (all processes).
+The miss counts are the same as the probe's own:
 
 | Scenario | Misses | Diagnosis |
 |---|---|---|
-| `inversion`: mutex without priority inheritance + mid-priority burner | 20 | 20 priority inversion |
-| `inversion-pi`: same mutex with `PTHREAD_PRIO_INHERIT` (QNX default) | 0 | |
+| `inversion`: mutex without priority inheritance + mid-priority burner | 22 | 20 priority inversion, 2 late wake-up |
+| `inversion-pi`: same mutex with `PTHREAD_PRIO_INHERIT` (QNX default) | 2 | 2 late wake-up |
 | `hog`: a higher-priority thread burns the CPU | 60 | 60 preemption by jb-hi-hog |
-| `ipc`: server channel with `_NTO_CHF_FIXED_PRIORITY` + mid-priority burner | 60 | 60 IPC stall |
-| `ipc-fixed`: normal channel, the server inherits the client's priority | 0 | |
-| `none` | 0 | |
+| `ipc`: server channel with `_NTO_CHF_FIXED_PRIORITY` + mid-priority burner | 61 | 60 IPC stall, 1 late wake-up |
+| `ipc-fixed`: normal channel, the server inherits the client's priority | 2 | 2 late wake-up |
+| `none` | 1 | 1 late wake-up |
+
+The late wake-ups come from outside the program: on a VM the host now and then pauses the guest. Jitterbug says
+so instead of blaming a thread. (It also reports a **CPU stall** when a thread or the server it waits on is "running"
+far longer than its usual work: the same host pause, landing mid-run.)
 
 ## Run it
 No QNX needed (built-in scheduler simulation, and the tests include real QNX 8.0 traces):
