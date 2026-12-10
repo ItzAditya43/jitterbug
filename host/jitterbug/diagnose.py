@@ -62,6 +62,17 @@ def diagnose(tl: Timeline, miss: Miss) -> Diagnosis:
     late = f"{V} finished {miss.late_us / 1000:.2f} ms after its planned start"
 
     asleep = spent.get(NANOSLEEP, 0)
+    TICK = 1_000_000
+    if asleep > sum(waits.values()) and asleep > spent.get(RUNNING, 0) and abs(asleep - TICK) < 0.06 * TICK:
+        return Diagnosis("tick-slip", f"{late}: it slept exactly one clock tick too long ({_ms(asleep)}). Its "
+                         "schedule is drifting against the real tick.",
+                         [f"asleep (NANOSLEEP) for {_ms(asleep)} of the cycle: one 1 ms tick",
+                          "QNX timers expire on clock ticks, and on a PC the tick is not exactly what ClockPeriod() "
+                          "reports (measured on QEMU: 999.76 us). A wake-up planned just after a tick waits for the "
+                          "next one."],
+                         "Plan each cycle a little before the tick you expect and re-lock the schedule to the tick you "
+                         "actually woke on (see Leash's next_release()), or use a period that is a multiple of the "
+                         "measured tick.", [v])
     if asleep > sum(waits.values()) and asleep > spent.get(RUNNING, 0):
         return Diagnosis("late-wakeup", f"{late}: it was still asleep. Its timer fired {_ms(asleep)} after the "
                          "planned start, so nothing in its own process delayed it.",

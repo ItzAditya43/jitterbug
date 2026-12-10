@@ -20,7 +20,7 @@ MS = 1_000_000
 BLOCK_LABEL = {MUTEX: "MUTEX", SEM: "SEM", SEND: "SEND", REPLY: "REPLY", RECEIVE: "RECEIVE", NANOSLEEP: "sleep",
                READY: "READY"}
 KIND_TITLE = {"inversion": "Priority inversion", "semaphore-inversion": "Priority inversion through a semaphore",
-              "ipc-stall": "Message-passing stall", "preemption": "Preemption", "late-wakeup": "Late wake-up",
+              "ipc-stall": "Message-passing stall", "preemption": "Preemption", "late-wakeup": "Late wake-up", "tick-slip": "Tick slip",
               "overrun": "Overrun", "cpu-stall": "CPU stall", "long-critical-section": "Long critical section", "slow-server": "Slow server",
               "semaphore-wait": "Semaphore wait", "unknown": "No single cause"}
 MECHANISM = {"inversion": ("waits on a mutex held by", "kept off the CPU by"),
@@ -60,6 +60,8 @@ def _verdict(tl: Timeline, d: Diagnosis, n: int, worst: Miss) -> str:
         return head + f"because {c[2]} ran ahead of {c[1]}, the server it was waiting on."
     if k == "preemption" and len(c) == 2:
         return head + f"because {c[1]} took the CPU."
+    if k == "tick-slip":
+        return head + "because its schedule drifted against the clock tick and a wake-up slipped one whole tick."
     if k == "late-wakeup":
         return head + "because its timer fired late. Nothing in the program held it up."
     if k == "cpu-stall":

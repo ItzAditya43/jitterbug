@@ -46,6 +46,7 @@ That's real output from QNX 8.0: `map-update` is in a different process from the
 | blocked on a MUTEX | priority inversion | the owner sat READY while a middle-priority thread ran, and its priority never rose |
 | blocked on a SEMAPHORE | semaphore inversion | the same, through a lock the kernel can't boost (no owner) |
 | SEND/REPLY blocked | IPC stall | the server ran below the client's priority (`_NTO_CHF_FIXED_PRIORITY`) while a middle thread ran |
+| still asleep exactly one tick | tick slip | the schedule drifted against the real clock tick (999.76 µs on QEMU, not 1 ms) |
 | still asleep | late wake-up | nothing in the system held it up: the timer fired late |
 | "running" 10x+ its usual work | CPU stall | the CPU itself paused (VM host, SMI, interrupt storm) |
 | RUNNING | overrun | its own work took too long |
@@ -101,6 +102,9 @@ python -m jitterbug trace run.txt --thread <thread name> --deadline-us <N> --htm
 ```
 
 ## Things learned on real QNX 8.0
+- The clock tick isn't exactly what `ClockPeriod()` reports: on QEMU the wake-ups come every 999.76 µs. A loop that
+  adds exactly 1 ms per cycle drifts against it and, about once per 860 cycles, wakes one whole tick late. Jitterbug
+  names that case ("tick slip") instead of calling it a generic late wake-up.
 - Timers expire on the 1 ms clock tick, and QNX 8.0 doesn't allow changing it (`ClockPeriod()`: "Not supported").
   A loop planned just after a tick wakes almost a full tick late every cycle, so the demo and the probe align their
   schedule to the tick.
