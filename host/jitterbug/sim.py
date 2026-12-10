@@ -202,8 +202,8 @@ class Sim:
 US, MS = 1_000, 1_000_000
 
 
-def scenario(name: str, duration_ns: int = 200 * MS, period_ns: int = 1 * MS, deadline_ns: int = 500 * US,
-             cs_ns: int = 50 * US, hold_ns: int = 300 * US, burst_ns: int = 6 * MS, burst_every_ns: int = 25 * MS,
+def scenario(name: str, duration_ns: int = 200 * MS, period_ns: int = 1 * MS, deadline_ns: int = 2 * MS,
+             cs_ns: int = 50 * US, hold_ns: int = 1500 * US, burst_ns: int = 6 * MS, burst_every_ns: int = 25 * MS,
              prio_hi: int = 40, prio_mid: int = 25, prio_low: int = 10) -> Sim:
     sim = Sim()
     m = Mutex(pi=(name == "inversion-pi"))

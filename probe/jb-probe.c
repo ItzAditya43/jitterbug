@@ -62,10 +62,10 @@ static struct {
 } cfg = {
     .scenario = SC_NONE,
     .period_ns = 1000000,       /* 1 ms control loop */
-    .deadline_ns = 500000,      /* must finish within 0.5 ms of its planned wake-up */
+    .deadline_ns = 2000000,     /* must finish within 2 ms of its planned wake-up (QNX timers tick every 1 ms) */
     .duration_ns = 10000000000, /* 10 s */
     .cs_ns = 50000,
-    .low_hold_ns = 300000,   /* short critical section: with inheritance the probe still meets its deadline */
+    .low_hold_ns = 1500000,  /* spans a clock tick; with inheritance the probe still meets its deadline */
     .burst_ns = 6000000,
     .burst_every_ns = 25000000,
     .prio_hi = 40, .prio_mid = 25, .prio_low = 10,
@@ -163,11 +163,18 @@ static void init_shared_mutex(int protocol) {
 /* Low priority: repeatedly takes the mutex and works while holding it. */
 static void *low_thread(void *unused) {
     (void)unused;
+    /* Hold and rest times vary +-50% (fixed seed, so runs are repeatable). With constant times, all threads lock
+     * into step with the 1 ms clock tick and the mid thread's bursts either always or never land while the mutex
+     * is held, which made the inversion appear in some runs and not others. */
+    uint32_t rng = 12345;
     while (!atomic_load(&stop_flag)) {
+        rng = rng * 1664525u + 1013904223u;
+        int64_t hold = cfg.low_hold_ns / 2 + (int64_t)((rng >> 8) % (uint32_t)(cfg.low_hold_ns / 1000 + 1)) * 1000;
         pthread_mutex_lock(&shared_mutex);
-        busy(cfg.low_hold_ns);
+        busy(hold);
         pthread_mutex_unlock(&shared_mutex);
-        sleep_until(now_ns() + cfg.low_hold_ns);
+        rng = rng * 1664525u + 1013904223u;
+        sleep_until(now_ns() + cfg.low_hold_ns / 2 + (int64_t)((rng >> 8) % (uint32_t)(cfg.low_hold_ns / 1000 + 1)) * 1000);
     }
     return NULL;
 }
@@ -272,6 +279,17 @@ static void atomic_max(atomic_int_fast64_t *a, int64_t v) {
 static void *probe_thread(void *unused) {
     (void)unused;
     int64_t planned = now_ns() + cfg.period_ns;
+#ifdef __QNXNTO__
+    /* QNX timers expire on clock ticks (1 ms by default, and QNX 8.0 doesn't let us change it). If our planned
+     * start falls just after a tick, every wake-up is almost a full tick late, and the run measures that phase
+     * instead of the scheduler. So align once: sleep, note when the tick woke us, and plan every cycle to start
+     * slightly (align_ns) before a tick. Wake latency then reflects real scheduling delays. */
+    {
+        const int64_t align_ns = 100000;
+        sleep_until(planned);
+        planned = now_ns() + cfg.period_ns - align_ns;
+    }
+#endif
     for (uint64_t cycle = 0; !atomic_load(&stop_flag); cycle++) {
         sleep_until(planned);
         int64_t wake = now_ns();
@@ -367,7 +385,8 @@ static void usage(void) {
     fprintf(stderr,
             "usage: jb-probe [--scenario none|inversion|inversion-pi|hog|ipc|ipc-fixed] [--period-us N]\n"
             "                [--deadline-us N] [--duration-s N] [--prio-hi N] [--prio-mid N] [--prio-low N]\n"
-            "                [--hold-us N] [--burst-us N] [--burst-every-us N] [--cs-us N] [--cpu N]\n");
+            "                [--hold-us N] [--burst-us N] [--burst-every-us N] [--cs-us N] [--cpu N]\n"
+            "                [--tick-us N]   (QNX: set the system clock period for the run, restored on exit)\n");
     exit(2);
 }
 
@@ -376,7 +395,8 @@ int main(int argc, char **argv) {
         {"scenario", 1, 0, 's'}, {"period-us", 1, 0, 'p'}, {"deadline-us", 1, 0, 'd'},
         {"duration-s", 1, 0, 'D'}, {"prio-hi", 1, 0, 'H'}, {"prio-mid", 1, 0, 'M'}, {"prio-low", 1, 0, 'L'},
         {"hold-us", 1, 0, 'h'}, {"burst-us", 1, 0, 'b'}, {"burst-every-us", 1, 0, 'e'}, {"cs-us", 1, 0, 'c'},
-        {"cpu", 1, 0, 'C'}, {0, 0, 0, 0}};
+        {"cpu", 1, 0, 'C'}, {"tick-us", 1, 0, 'T'}, {0, 0, 0, 0}};
+    long tick_us = 0;
     int o;
     while ((o = getopt_long(argc, argv, "", opts, NULL)) != -1) {
         switch (o) {
@@ -398,11 +418,27 @@ int main(int argc, char **argv) {
         case 'e': cfg.burst_every_ns = atoll(optarg) * 1000; break;
         case 'c': cfg.cs_ns = atoll(optarg) * 1000; break;
         case 'C': cfg.cpu = atoi(optarg); break;
+        case 'T': tick_us = atol(optarg); break;
         default: usage();
         }
     }
     if (cfg.period_ns <= 0 || cfg.deadline_ns <= 0) usage();
 
+#ifdef __QNXNTO__
+    /* Timers fire on clock ticks: with the default tick a 1 ms loop wakes up to a tick late. */
+    struct _clockperiod old_tick = {0}, new_tick = {0};
+    int tick_set = 0;
+    ClockPeriod(CLOCK_REALTIME, NULL, &old_tick, 0);
+    if (tick_us > 0) {
+        new_tick.nsec = tick_us * 1000;
+        tick_set = ClockPeriod(CLOCK_REALTIME, &new_tick, NULL, 0) == 0;
+        if (!tick_set) perror("ClockPeriod");
+    }
+    fprintf(stderr, "jb-probe: clock period %lu ns%s\n", (unsigned long)(tick_set ? new_tick.nsec : old_tick.nsec),
+            tick_set ? " (set for this run)" : "");
+#else
+    (void)tick_us;
+#endif
     signal(SIGINT, on_signal);
     signal(SIGTERM, on_signal);
     signal(SIGPIPE, SIG_IGN); /* Linux ipc stand-in: a write after shutdown must not kill us */
@@ -463,5 +499,8 @@ int main(int argc, char **argv) {
     for (int i = n - 1; i >= 0; i--) pthread_join(th[i], NULL);
     drain_misses(t0);
     print_stats("summary", t0);
+#ifdef __QNXNTO__
+    if (tick_set) ClockPeriod(CLOCK_REALTIME, &old_tick, NULL, 0);
+#endif
     return 0;
 }
