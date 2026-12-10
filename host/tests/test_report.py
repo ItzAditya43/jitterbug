@@ -16,4 +16,4 @@ def test_report_names_the_cause_and_draws_timeline():
 
 
 def test_report_with_no_misses():
-    assert "No deadline misses" in _html("inversion-pi")
+    assert "met every deadline" in _html("inversion-pi")

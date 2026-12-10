@@ -56,10 +56,10 @@ class Timeline:
                 p = last[e.tid]
                 if e.t_ns > p.t_ns:
                     self.spans[e.tid].append(Span(p.t_ns, e.t_ns, p.state, p.prio, p.cpu))
-            else:
-                if e.prio is not None:
-                    self.base_prio[e.tid] = e.prio
             last[e.tid] = e
+            # base priority = the lowest it ran or waited at: servers and mutex owners are often seen boosted first
+            if e.prio is not None and e.state != OFFCPU:
+                self.base_prio[e.tid] = min(self.base_prio.get(e.tid, e.prio), e.prio)
         for tid, p in last.items():
             if self.end_ns > p.t_ns:
                 self.spans[tid].append(Span(p.t_ns, self.end_ns, p.state, p.prio, p.cpu))

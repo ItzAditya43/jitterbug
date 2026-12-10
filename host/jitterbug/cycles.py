@@ -34,20 +34,28 @@ def cycles(tl: Timeline, tid: int) -> list[tuple[int, int]]:
 
 def misses(tl: Timeline, tid: int, deadline_ns: int, period_ns: int | None = None) -> tuple[list[Miss], int, int]:
     """Returns (misses, period_ns, cycles seen)."""
+    ms, period, planned = analyze(tl, tid, deadline_ns, period_ns)
+    return ms, period, len(planned)
+
+
+def analyze(tl: Timeline, tid: int, deadline_ns: int, period_ns: int | None = None
+            ) -> tuple[list[Miss], int, list[tuple[int, int]]]:
+    """Returns (misses, period_ns, [(planned start, finish)] for every cycle)."""
     cyc = cycles(tl, tid)
     if len(cyc) < 3:
-        return [], period_ns or 0, len(cyc)
+        return [], period_ns or 0, []
     if period_ns is None:
         period_ns = int(median(b[0] - a[0] for a, b in zip(cyc, cyc[1:])))
     # anchor the grid on the earliest phase seen among the first releases (those that weren't late)
     r0 = cyc[0][0]
     phase = min((r - r0) % period_ns for r, _ in cyc[:50])
     anchor = r0 + phase
-    out = []
+    out, all_cycles = [], []
     for r, f in cyc:
         # nearest grid point at or before the release, allowing a little early jitter (a quarter period)
         planned = anchor + ((r - anchor + period_ns // 4) // period_ns) * period_ns
         planned = min(planned, r)
+        all_cycles.append((planned, f))
         if f - planned > deadline_ns:
             out.append(Miss(0, tid, planned, f))
-    return out, period_ns, len(cyc)
+    return out, period_ns, all_cycles

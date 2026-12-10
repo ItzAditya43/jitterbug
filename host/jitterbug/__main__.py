@@ -41,13 +41,14 @@ def load_trace(path: str, thread: str | None, deadline_us: int | None, period_us
     meta = {"source": os.path.basename(path), "mode": "probe markers"}
     if thread is None:
         return tl, tr.misses, meta
-    from .cycles import find_thread, misses
+    from .cycles import analyze, find_thread
     if not deadline_us:
         raise SystemExit("--thread needs --deadline-us")
     tid = find_thread(tl, thread)
-    ms, period, n = misses(tl, tid, deadline_us * 1000, period_us * 1000 if period_us else None)
+    ms, period, cyc = analyze(tl, tid, deadline_us * 1000, period_us * 1000 if period_us else None)
     meta.update(mode="inferred from the thread's own sleep/wake events", thread=tl.label(tid),
-                period_us=period // 1000, deadline_us=deadline_us, cycles=n)
+                period_us=period // 1000, deadline_us=deadline_us, cycles=len(cyc), responses=cyc,
+                events=len(tr.events), processes=len({pid for pid, _ in tr.keys}))
     return tl, ms, meta
 
 
@@ -69,7 +70,8 @@ def main(argv: list[str]) -> int:
         sim = scenario(a.scenario)
         tl = Timeline(sim.events, sim.now)
         tl.names = sim.names
-        ms, meta = sim.misses, {"source": f"simulated '{a.scenario}' scenario", "mode": "simulation"}
+        ms, meta = sim.misses, {"source": f"simulated '{a.scenario}' scenario", "mode": "simulation",
+                                "deadline_us": 2000, "period_us": 1000}
     elif a.cmd == "trace":
         tl, ms, meta = load_trace(a.file, a.thread, a.deadline_us, a.period_us)
         if "cycles" in meta:
