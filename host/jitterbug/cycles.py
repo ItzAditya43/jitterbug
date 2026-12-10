@@ -50,11 +50,16 @@ def analyze(tl: Timeline, tid: int, deadline_ns: int, period_ns: int | None = No
     r0 = cyc[0][0]
     phase = min((r - r0) % period_ns for r, _ in cyc[:50])
     anchor = r0 + phase
-    out, all_cycles = [], []
+    out, all_cycles, prev, prev_done = [], [], None, None
     for r, f in cyc:
         # nearest grid point at or before the release, allowing a little early jitter (a quarter period)
         planned = anchor + ((r - anchor + period_ns // 4) // period_ns) * period_ns
         planned = min(planned, r)
+        # If the previous cycle finished within its period, this one was due one period after it: a later release
+        # means the timer fired late. (After an overrun, periodic loops skip the slots they missed: use the grid.)
+        if prev is not None and prev_done < prev + period_ns and prev + period_ns < planned:
+            planned = prev + period_ns
+        prev, prev_done = planned, f
         all_cycles.append((planned, f))
         if f - planned > deadline_ns:
             out.append(Miss(0, tid, planned, f))
