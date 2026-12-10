@@ -15,7 +15,7 @@ COLORS = {RUNNING: "#2e7d32", READY: "#f9a825", MUTEX: "#c62828", SEND: "#6a1b9a
           RECEIVE: "#cfd8dc", NANOSLEEP: "#eceff1"}
 LABELS = {RUNNING: "running", READY: "ready, waiting for CPU", MUTEX: "blocked on mutex", SEND: "send-blocked",
           REPLY: "reply-blocked", RECEIVE: "server waiting for work", NANOSLEEP: "sleeping until next period"}
-KIND_COLOR = {"inversion": "#c62828", "ipc-stall": "#6a1b9a", "preemption": "#ef6c00", "overrun": "#455a64",
+KIND_COLOR = {"late-wakeup": "#0277bd", "inversion": "#c62828", "ipc-stall": "#6a1b9a", "preemption": "#ef6c00", "overrun": "#455a64",
               "unknown": "#757575"}
 
 

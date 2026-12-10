@@ -39,6 +39,7 @@ class Timeline:
             if self.end_ns > p.t_ns:
                 self.spans[tid].append(Span(p.t_ns, self.end_ns, p.state, p.prio, p.cpu))
         self.names: dict[int, str] = {}
+        self.real_tid: dict[int, int] = {}  # key -> QNX tid, when keys aren't tids (real traces)
 
     def tids(self) -> list[int]:
         return sorted(self.spans)
@@ -47,7 +48,8 @@ class Timeline:
         name = self.names.get(tid)
         prio = self.base_prio.get(tid)
         p = f", prio {prio}" if prio is not None else ""
-        return f"{name} (tid {tid}{p})" if name else f"tid {tid}{p}"
+        t = self.real_tid.get(tid, tid)
+        return f"{name} (tid {t}{p})" if name else f"tid {t}{p}"
 
     def time_in(self, tid: int, a: int, b: int) -> dict[str, int]:
         """Nanoseconds the thread spent in each state during [a, b)."""

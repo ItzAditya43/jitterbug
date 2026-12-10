@@ -5,3 +5,5 @@ probe/jb-probe
 probe/jb-probe-x86_64
 probe/jb-probe-aarch64
 *.kev
+traces/*.kev
+traces/

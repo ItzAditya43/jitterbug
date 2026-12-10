@@ -16,7 +16,7 @@ from __future__ import annotations
 
 from collections import Counter
 
-from .model import MUTEX, READY, REPLY, RUNNING, SEND, Diagnosis, Miss
+from .model import MUTEX, NANOSLEEP, READY, REPLY, RUNNING, SEND, Diagnosis, Miss
 from .timeline import Timeline
 
 
@@ -35,6 +35,16 @@ def diagnose(tl: Timeline, miss: Miss) -> Diagnosis:
     spent = tl.time_in(v, a, b)
     waits = {s: ns for s, ns in spent.items() if s in (READY, MUTEX, SEND, REPLY)}
     late = f"{V} finished {miss.late_us / 1000:.2f} ms after its planned start"
+
+    asleep = spent.get(NANOSLEEP, 0)
+    if asleep > sum(waits.values()) and asleep > spent.get(RUNNING, 0):
+        return Diagnosis("late-wakeup", f"{late}: it was still asleep. Its timer fired {_ms(asleep)} after the "
+                         "planned start, so nothing in its own process delayed it.",
+                         [f"asleep (NANOSLEEP) for {_ms(asleep)} of the cycle, running {_ms(spent.get(RUNNING, 0))}",
+                          "no thread of the process held it up"],
+                         "Timers fire on clock ticks: plan cycles on the tick grid. If it persists, look for interrupt "
+                         "load or higher-priority threads in other processes; in a VM, the host can delay the guest.",
+                         [v])
 
     if not waits or spent.get(RUNNING, 0) >= sum(waits.values()):
         return Diagnosis("overrun", f"{late}: its own work took too long.",
