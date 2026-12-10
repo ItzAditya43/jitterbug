@@ -26,3 +26,14 @@ def test_real_inversion_trace():
 def test_real_ipc_trace():
     _, kinds = _kinds("qnx800-ipc.txt.gz")
     assert kinds.most_common(1)[0][0] == "ipc-stall" and kinds["ipc-stall"] >= 50
+
+
+def test_any_program_semaphore_inversion_across_processes():
+    """motorctl (demo/) knows nothing about Jitterbug: cycles come from ctl-loop's own sleep/wake events."""
+    from jitterbug.__main__ import load_trace
+    tl, misses, meta = load_trace(str(DATA / "qnx800-motor-sem.txt.gz"), "ctl-loop", 2000, None)
+    kinds = Counter(diagnose(tl, m).kind for m in misses)
+    assert meta["cycles"] > 2000 and misses
+    assert kinds == {"semaphore-inversion": len(misses)}
+    d = diagnose(tl, misses[0])
+    assert [tl.names[c] for c in d.culprits] == ["ctl-loop", "telemetry", "map-update"]

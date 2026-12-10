@@ -32,7 +32,8 @@ def report(tl: Timeline, misses) -> str:
 
 def load_trace(path: str, thread: str | None, deadline_us: int | None, period_us: int | None):
     from .tracefile import parse
-    with open(path, errors="replace") as f:
+    import gzip
+    with (gzip.open(path, "rt", errors="replace") if path.endswith(".gz") else open(path, errors="replace")) as f:
         tr = parse(f.read(), probe_only=thread is None)
     tl = Timeline(tr.events, tr.end_ns)
     tl.names = tr.names

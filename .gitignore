@@ -7,3 +7,6 @@ probe/jb-probe-aarch64
 *.kev
 traces/*.kev
 traces/
+demo/motorctl
+demo/actuatord
+demo/mapd
