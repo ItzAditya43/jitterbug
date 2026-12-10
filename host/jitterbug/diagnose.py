@@ -16,7 +16,7 @@ from __future__ import annotations
 
 from collections import Counter
 
-from .model import MUTEX, NANOSLEEP, READY, REPLY, RUNNING, SEND, Diagnosis, Miss
+from .model import MUTEX, NANOSLEEP, READY, SEM, REPLY, RUNNING, SEND, Diagnosis, Miss
 from .timeline import Timeline
 
 
@@ -24,8 +24,20 @@ def _ms(ns: int) -> str:
     return f"{ns / 1e6:.2f} ms"
 
 
-def _others_running(tl: Timeline, a: int, b: int, exclude: set[int]) -> dict[int, int]:
-    return {t: ns for t, ns in tl.runners(a, b).items() if t not in exclude}
+def _others_running(tl: Timeline, a: int, b: int, exclude: set[int], cpu: int | None = None) -> dict[int, int]:
+    """Who else had the CPU in [a, b), on one CPU if given. Idle threads (priority 0) don't count."""
+    return {t: ns for t, ns in tl.runners(a, b, cpu).items() if t not in exclude and tl.base_prio.get(t) != 0}
+
+
+def _unblocker(tl: Timeline, v: int, blk) -> int | None:
+    """Who released the victim at blk.end: the thread running on the CPU that logged the victim's wake-up
+    (the kernel logs it on the CPU where the unlock / reply / post happened)."""
+    nxt = tl.span_starting(v, blk.end)
+    if nxt is not None:
+        who = tl.last_runner_before(blk.end, exclude=v, cpu=nxt.cpu)
+        if who is not None:
+            return who
+    return tl.last_runner_before(blk.end, exclude=v)
 
 
 def diagnose(tl: Timeline, miss: Miss) -> Diagnosis:
@@ -33,7 +45,7 @@ def diagnose(tl: Timeline, miss: Miss) -> Diagnosis:
     vp = tl.base_prio.get(v, 0)
     V = tl.label(v)
     spent = tl.time_in(v, a, b)
-    waits = {s: ns for s, ns in spent.items() if s in (READY, MUTEX, SEND, REPLY)}
+    waits = {s: ns for s, ns in spent.items() if s in (READY, MUTEX, SEM, SEND, REPLY)}
     late = f"{V} finished {miss.late_us / 1000:.2f} ms after its planned start"
 
     asleep = spent.get(NANOSLEEP, 0)
@@ -56,7 +68,7 @@ def diagnose(tl: Timeline, miss: Miss) -> Diagnosis:
     if dom == READY:
         ready = [s for s in tl.spans[v] if s.state == READY and s.overlap(a, b)]
         ra, rb = min(s.start for s in ready), max(s.end for s in ready)
-        others = _others_running(tl, max(ra, a), min(rb, b), {v})
+        others = _others_running(tl, max(ra, a), min(rb, b), {v}, tl.cpu_of(v, rb))
         if others:
             top = max(others, key=others.get)
             tp = tl.max_prio(top, a, b)
@@ -69,15 +81,43 @@ def diagnose(tl: Timeline, miss: Miss) -> Diagnosis:
                 f"or move it to another CPU or adaptive partition.",
                 [v, top])
 
+    if dom == SEM:
+        blk = max(tl.blocked_intervals(v, SEM, a, b), key=lambda s: s.overlap(a, b))
+        wa, wb = max(blk.start, a), min(blk.end, b)
+        poster = _unblocker(tl, v, blk)
+        if poster is not None:
+            pp = tl.base_prio.get(poster, 0)
+            p_time = tl.time_in(poster, wa, wb)
+            middle = {t: ns for t, ns in _others_running(tl, wa, wb, {v, poster}, tl.cpu_of(poster, wb)).items()
+                      if pp < (tl.max_prio(t, wa, wb) or 0) < vp}
+            ev = [f"{V} was blocked on a semaphore for {_ms(wb - wa)}",
+                  f"{tl.label(poster)} posted it; it ran only {_ms(p_time.get(RUNNING, 0))} of that and sat READY "
+                  f"for {_ms(p_time.get(READY, 0))}"]
+            fix = ("A semaphore has no owner, so QNX cannot lend the waiter's priority to whoever will post it. "
+                   "If it is used as a lock, use a pthread mutex instead (priority inheritance is the QNX default); "
+                   "otherwise raise the poster's priority or keep it off this CPU.")
+            if middle:
+                mid = max(middle, key=middle.get)
+                return Diagnosis(
+                    "semaphore-inversion",
+                    f"{late}: priority inversion through a semaphore. {tl.label(poster)} had to post it, and "
+                    f"{tl.label(mid)} kept it off the CPU.",
+                    ev + [f"{tl.label(mid)} ran for {_ms(middle[mid])} with a priority between the poster's ({pp}) "
+                          f"and the victim's ({vp})",
+                          "semaphores never lend priority, so nothing could stop this"],
+                    fix, [v, poster, mid])
+            return Diagnosis("semaphore-wait", f"{late}: it waited on a semaphore posted late by {tl.label(poster)}.",
+                             ev, fix, [v, poster])
+
     if dom == MUTEX:
         blk = max(tl.blocked_intervals(v, MUTEX, a, b), key=lambda s: s.overlap(a, b))
         wa, wb = max(blk.start, a), min(blk.end, b)
-        owner = tl.last_runner_before(blk.end, exclude=v)
+        owner = _unblocker(tl, v, blk)
         if owner is not None:
             op_base = tl.base_prio.get(owner, 0)
             op_max = tl.max_prio(owner, wa, wb) or op_base
             o_time = tl.time_in(owner, wa, wb)
-            middle = {t: ns for t, ns in _others_running(tl, wa, wb, {v, owner}).items()
+            middle = {t: ns for t, ns in _others_running(tl, wa, wb, {v, owner}, tl.cpu_of(owner, wb)).items()
                       if op_base < (tl.max_prio(t, wa, wb) or 0) < vp}
             if middle and op_max < vp:
                 mid = max(middle, key=middle.get)
@@ -108,11 +148,12 @@ def diagnose(tl: Timeline, miss: Miss) -> Diagnosis:
         blk = max([s for s in tl.spans[v] if s.state in (SEND, REPLY) and s.overlap(a, b)],
                   key=lambda s: s.overlap(a, b))
         wa, wb = max(blk.start, a), min(blk.end, b)
-        server = tl.last_runner_before(blk.end, exclude=v)
+        server = _unblocker(tl, v, blk)
         if server is not None:
             sp_max = tl.max_prio(server, wa, wb) or tl.base_prio.get(server, 0)
             s_time = tl.time_in(server, wa, wb)
-            others = _others_running(tl, wa, wb, {v, server})
+            others = {t: ns for t, ns in _others_running(tl, wa, wb, {v, server}, tl.cpu_of(server, wb)).items()
+                      if (tl.max_prio(t, wa, wb) or 0) > sp_max}
             if others and sp_max < vp:
                 mid = max(others, key=others.get)
                 return Diagnosis(

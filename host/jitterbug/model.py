@@ -10,10 +10,11 @@ from dataclasses import dataclass
 # QNX thread states we care about (names as in the THREAD trace class: THRUNNING, THREADY, ...).
 RUNNING, READY = "RUNNING", "READY"
 MUTEX = "MUTEX"                      # blocked on a mutex
+SEM = "SEM"                          # blocked on a semaphore (no owner, so no priority inheritance)
 SEND, REPLY = "SEND", "REPLY"        # client side of QNX message passing
 RECEIVE = "RECEIVE"                  # server waiting for a message
 NANOSLEEP = "NANOSLEEP"              # waiting for its next period
-BLOCKED_ON_OTHERS = {MUTEX, SEND, REPLY}
+BLOCKED_ON_OTHERS = {MUTEX, SEM, SEND, REPLY}
 
 
 @dataclass(frozen=True)

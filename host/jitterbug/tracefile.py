@@ -24,7 +24,7 @@ _CPS = re.compile(r"TRACE_CYCLES_PER_SEC::\s*(\d+)")
 
 # QNX thread states (THREAD class event names) -> Jitterbug states. Others keep their name without the TH prefix.
 STATES = {"THRUNNING": "RUNNING", "THREADY": "READY", "THMUTEX": "MUTEX", "THSEND": "SEND", "THREPLY": "REPLY",
-          "THRECEIVE": "RECEIVE", "THNANOSLEEP": "NANOSLEEP"}
+          "THRECEIVE": "RECEIVE", "THNANOSLEEP": "NANOSLEEP", "THSEM": "SEM"}
 SKIP = {"THCREATE", "THDESTROY", "THTRACEBUFFER"}  # not state changes
 
 
@@ -37,6 +37,14 @@ class Trace:
     start_ns: int = 0
     end_ns: int = 0
     probe_pid: int | None = None
+    proc_names: dict[int, str] = field(default_factory=dict)  # pid -> process path
+
+    def fill_names(self) -> None:
+        """Unnamed threads get 'process/tid' so every row in a report says where it came from."""
+        for (pid, tid), k in self.keys.items():
+            if k not in self.names:
+                proc = self.proc_names.get(pid, f"pid {pid}").rsplit("/", 1)[-1]
+                self.names[k] = f"{proc}/{tid}"
 
     def key(self, pid: int, tid: int) -> int:
         """Timelines are keyed by one integer; QNX tids repeat across processes, so give each (pid, tid) its own."""
@@ -66,7 +74,10 @@ def parse(text: str, probe_only: bool = True) -> Trace:
         if pending_name is not None and ln.startswith(" "):
             k, _, v = ln.strip().partition(":")
             pending_name[k] = v
-            if "name" in pending_name and "pid" in pending_name and "tid" in pending_name:
+            if pending_name.get("_kind") == "proc" and "name" in pending_name and "pid" in pending_name:
+                tr.proc_names[int(pending_name["pid"])] = pending_name["name"]
+                pending_name = None
+            elif "name" in pending_name and "pid" in pending_name and "tid" in pending_name:
                 tr.names[tr.key(int(pending_name["pid"]), int(pending_name["tid"]))] = pending_name["name"]
                 pending_name = None
             continue
@@ -80,6 +91,8 @@ def parse(text: str, probe_only: bool = True) -> Trace:
         cpu, cls, ev, rest = int(e.group(2)), e.group(3), e.group(4), e.group(5)
         if cls == "PROCESS" and ev == "PROCTHREAD_NAME":
             pending_name = {}
+        elif cls == "PROCESS" and ev == "PROCCREATE_NAME":
+            pending_name = {"_kind": "proc"}
         elif cls == "THREAD" and ev not in SKIP:
             kv = {k: int(v) for k, v in _KV.findall(rest)}
             if "pid" in kv and "tid" in kv:
@@ -103,4 +116,5 @@ def parse(text: str, probe_only: bool = True) -> Trace:
         tr.events.append(StateChange(t, cpu, pid, tr.key(pid, tid), state, prio))
     # a miss that started before the trace did can't be explained from it
     tr.misses = [m for m in tr.misses if m.planned_ns >= tr.start_ns]
+    tr.fill_names()
     return tr

@@ -19,9 +19,34 @@ class Span:
         return max(0, min(self.end, b) - max(self.start, a))
 
 
+OFFCPU = "OFFCPU"  # stopped running, state not logged (e.g. tracelogger's own threads)
+
+
+def _close_stale_runs(events: list[StateChange]) -> list[StateChange]:
+    """Only one thread runs on a CPU at a time. If a thread starts RUNNING on a CPU whose previous runner never
+    logged leaving it, end that runner's RUNNING there (QNX doesn't log some threads' state changes)."""
+    out: list[StateChange] = []
+    on_cpu: dict[int, int] = {}          # cpu -> tid running there
+    state: dict[int, StateChange] = {}   # tid -> its last event
+    for e in events:
+        if e.state == RUNNING:
+            prev = on_cpu.get(e.cpu)
+            if prev is not None and prev != e.tid:
+                p = state.get(prev)
+                if p is not None and p.state == RUNNING and p.cpu == e.cpu:
+                    fake = StateChange(e.t_ns, e.cpu, p.pid, prev, OFFCPU, p.prio)
+                    out.append(fake)
+                    state[prev] = fake
+            on_cpu[e.cpu] = e.tid
+        out.append(e)
+        state[e.tid] = e
+    return out
+
+
 class Timeline:
     def __init__(self, events: list[StateChange], end_ns: int | None = None):
         events = sorted(events, key=lambda e: e.t_ns)
+        events = _close_stale_runs(events)
         self.end_ns = end_ns if end_ns is not None else (events[-1].t_ns if events else 0)
         self.spans: dict[int, list[Span]] = defaultdict(list)
         self.base_prio: dict[int, int] = {}
@@ -86,11 +111,30 @@ class Timeline:
     def blocked_intervals(self, tid: int, state: str, a: int, b: int) -> list[Span]:
         return [s for s in self.spans.get(tid, ()) if s.state == state and s.overlap(a, b)]
 
+    def cpu_of(self, tid: int, t: int) -> int | None:
+        """The CPU the thread last ran on at or before t (or its first run after t)."""
+        best = None
+        for s in self.spans.get(tid, ()):
+            if s.state == RUNNING:
+                if s.start <= t:
+                    best = s.cpu
+                elif best is None:
+                    return s.cpu
+                else:
+                    break
+        return best
+
+    def span_starting(self, tid: int, t: int) -> Span | None:
+        for s in self.spans.get(tid, ()):
+            if s.start == t:
+                return s
+        return None
+
     def last_runner_before(self, t: int, exclude: int, cpu: int | None = None) -> int | None:
         """The thread that was running just before time t (the one that unblocked someone at t)."""
         best, best_end = None, -1
         for tid, spans in self.spans.items():
-            if tid == exclude:
+            if tid == exclude or self.base_prio.get(tid) == 0:  # skip idle threads
                 continue
             for s in spans:
                 if s.state == RUNNING and s.start < t and (cpu is None or s.cpu == cpu):
