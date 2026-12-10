@@ -214,19 +214,17 @@ body{background:var(--bg);color:var(--tx);font:15px/1.6 "Geist","Inter",system-u
 .case{display:flex;flex-wrap:wrap;gap:10px 22px;align-items:center;font-size:12px;letter-spacing:.06em;color:var(--mute);
 text-transform:uppercase;border-bottom:1px solid var(--line);padding-bottom:14px}
 .case .brand{color:rgb(var(--redb));font-weight:600;letter-spacing:.14em}
-.case .brand i{display:inline-block;width:9px;height:9px;border-radius:50%;background:rgb(var(--red));margin-right:8px;
-box-shadow:0 0 14px rgb(var(--red))}
+.case .brand i{display:inline-block;width:7px;height:7px;border-radius:50%;background:rgb(var(--red));margin-right:8px}
 .case .sp{flex:1}
-.stamp{border:1.5px solid rgb(var(--red)/.75);color:rgb(var(--redb));padding:3px 10px;border-radius:3px;transform:rotate(-2deg);
-font-weight:600;letter-spacing:.16em}
+.stamp{border:1px solid rgb(var(--red)/.45);color:rgb(var(--redb));padding:2px 9px;border-radius:999px;
+font-weight:500;letter-spacing:.12em;font-size:11px}
 .stamp.ok{border-color:rgb(var(--green)/.6);color:rgb(var(--green))}
-h1.verdict{font-family:"Instrument Serif",Georgia,serif;font-weight:400;font-size:clamp(30px,4.2vw,50px);line-height:1.18;
-letter-spacing:-.01em;margin:38px 0 10px;max-width:1060px}
+h1.verdict{font-family:"Instrument Serif",Georgia,serif;font-weight:400;font-size:clamp(26px,3.2vw,38px);line-height:1.3;
+letter-spacing:-.005em;margin:34px 0 10px;max-width:980px;color:var(--tx2)}
 h1.verdict em{font-style:italic;color:var(--tx2)}
 mark{background:none;color:inherit}
-mark.who{background:linear-gradient(100deg,transparent 0 2%,rgb(var(--red)/.55) 3% 96%,transparent 97%);
-padding:0 .14em;border-radius:2px;box-decoration-break:clone;-webkit-box-decoration-break:clone}
-mark.num{color:rgb(var(--gold));font-style:italic;border-bottom:2px solid rgb(var(--gold)/.55)}
+mark.who{color:var(--tx);border-bottom:1.5px solid rgb(var(--red)/.7)}
+mark.num{color:rgb(var(--gold))}
 .sub{color:var(--mute);font-size:14px;margin-bottom:30px}
 .stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:1px;background:var(--line);border:1px solid var(--line);
 border-radius:10px;overflow:hidden}
@@ -286,8 +284,8 @@ border-radius:14px;padding:20px 22px 18px 86px;font-size:16px}
 code{font-size:.86em;background:#17171b;border:1px solid var(--line2);border-radius:5px;padding:1px 6px;color:rgb(var(--gold))}
 .others li{list-style:none;padding:12px 0;border-top:1px solid var(--line);color:var(--tx2)}
 .others .k{font:600 11px "Geist Mono",monospace;color:rgb(var(--redb));letter-spacing:.1em;text-transform:uppercase;margin-right:10px}
-h1.clean{font-family:"Instrument Serif",Georgia,serif;font-weight:400;font-size:clamp(34px,4.6vw,54px);line-height:1.15;margin:42px 0 10px}
-h1.clean mark{background:linear-gradient(100deg,transparent 0 2%,rgb(var(--green)/.4) 3% 96%,transparent 97%);padding:0 .12em}
+h1.clean{font-family:"Instrument Serif",Georgia,serif;font-weight:400;font-size:clamp(26px,3.2vw,38px);line-height:1.3;margin:34px 0 10px;color:var(--tx2)}
+h1.clean mark{color:var(--tx);border-bottom:1.5px solid rgb(var(--green)/.7)}
 footer{margin-top:56px;padding-top:16px;border-top:1px solid var(--line);color:var(--faint);font-size:12px}
 """
 
